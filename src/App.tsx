@@ -1,12 +1,14 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { portfolio } from "./data/portfolio";
 import "./App.css";
 
-const roles = [
-  { article: "An", title: "AI ENGINEER" },
-  { article: "A", title: "CYBERSECURITY BUILDER" },
-  { article: "A", title: "GENAI DEVELOPER" },
-] as const;
+const HERO_IMAGE_WIDTH = 1344;
+const HERO_IMAGE_HEIGHT = 756;
+const HERO_CENTER_X = 672;
+const HERO_CENTER_Y = 378;
+const THEME_STORAGE_KEY = "spandana-portfolio-theme";
+
+type Theme = "light" | "dark";
 
 const navItems = [
   { id: "about", label: "About" },
@@ -72,6 +74,280 @@ const SocialLink = ({
   </a>
 );
 
+const createRevealPath = (x: number, y: number, radiusX: number, radiusY: number, time: number) => {
+  const count = 12;
+  const points = Array.from({ length: count }, (_, index) => {
+    const angle = (index / count) * Math.PI * 2;
+    const wobble =
+      1 +
+      0.14 * Math.sin(angle * 3 + time * 0.8) +
+      0.085 * Math.cos(angle * 5 - time * 0.6) +
+      0.045 * Math.sin(angle * 2 - time * 1.1);
+    return {
+      x: x + Math.cos(angle) * radiusX * wobble,
+      y: y + Math.sin(angle) * radiusY * (wobble + 0.04 * Math.sin(angle * 4 + time)),
+    };
+  });
+
+  const format = (value: number) => value.toFixed(2);
+  let path = `M ${format(points[0].x)} ${format(points[0].y)}`;
+  for (let index = 0; index < count; index += 1) {
+    const previous = points[(index - 1 + count) % count];
+    const current = points[index];
+    const next = points[(index + 1) % count];
+    const afterNext = points[(index + 2) % count];
+    path += ` C ${format(current.x + (next.x - previous.x) / 6)} ${format(current.y + (next.y - previous.y) / 6)}`;
+    path += ` ${format(next.x - (afterNext.x - current.x) / 6)} ${format(next.y - (afterNext.y - current.y) / 6)}`;
+    path += ` ${format(next.x)} ${format(next.y)}`;
+  }
+  return `${path} Z`;
+};
+
+const OrbitLayer = ({
+  side,
+  motionEnabled,
+}: {
+  side: "back" | "front";
+  motionEnabled: boolean;
+}) => {
+  const clipId = `hero-orbit-${side}-clip`;
+  const clipY = side === "back" ? 0 : HERO_CENTER_Y;
+  const clipHeight = side === "back" ? HERO_CENTER_Y : HERO_IMAGE_HEIGHT - HERO_CENTER_Y;
+
+  return (
+    <svg
+      className={`hero-orbit-layer hero-orbit-${side}`}
+      viewBox={`0 0 ${HERO_IMAGE_WIDTH} ${HERO_IMAGE_HEIGHT}`}
+      preserveAspectRatio="none"
+      aria-hidden="true"
+    >
+      <defs>
+        <clipPath id={clipId}>
+          <rect x="0" y={clipY} width={HERO_IMAGE_WIDTH} height={clipHeight} />
+        </clipPath>
+      </defs>
+      <g clipPath={`url(#${clipId})`}>
+        <g className="hero-orbit-ring orbit-ring-one" transform={`rotate(-25 ${HERO_CENTER_X} ${HERO_CENTER_Y})`}>
+          <ellipse cx={HERO_CENTER_X} cy={HERO_CENTER_Y} rx="345" ry="180" />
+          <circle className="orbit-dot orbit-dot-one" cx={HERO_CENTER_X - 345} cy={HERO_CENTER_Y} r="4">
+            {motionEnabled && (
+              <animateMotion
+                dur="17s"
+                repeatCount="indefinite"
+                path="M 0 0 a 345 180 0 1 1 690 0 a 345 180 0 1 1 -690 0"
+              />
+            )}
+          </circle>
+        </g>
+        <g className="hero-orbit-ring orbit-ring-two" transform={`rotate(25 ${HERO_CENTER_X} ${HERO_CENTER_Y})`}>
+          <ellipse cx={HERO_CENTER_X} cy={HERO_CENTER_Y} rx="345" ry="180" />
+          <circle className="orbit-dot orbit-dot-two" cx={HERO_CENTER_X + 345} cy={HERO_CENTER_Y} r="4">
+            {motionEnabled && (
+              <animateMotion
+                dur="23s"
+                repeatCount="indefinite"
+                path="M 0 0 a 345 180 0 1 0 -690 0 a 345 180 0 1 0 690 0"
+              />
+            )}
+          </circle>
+        </g>
+      </g>
+    </svg>
+  );
+};
+
+const HeroReveal = ({
+  keyboardReveal,
+  motionEnabled,
+}: {
+  keyboardReveal: boolean;
+  motionEnabled: boolean;
+}) => {
+  const portraitRef = useRef<HTMLDivElement>(null);
+  const overlayRef = useRef<SVGSVGElement>(null);
+  const maskPathRef = useRef<SVGPathElement>(null);
+  const featherRef = useRef<SVGFEGaussianBlurElement>(null);
+  const cursorRef = useRef<HTMLSpanElement>(null);
+  const frameRef = useRef<number | null>(null);
+  const lastTimeRef = useRef<number | null>(null);
+  const targetRef = useRef({ x: HERO_CENTER_X, y: 245 });
+  const currentRef = useRef({ x: HERO_CENTER_X, y: 245 });
+  const pointerActiveRef = useRef(false);
+  const pointerTypeRef = useRef<"mouse" | "pen" | "touch">("mouse");
+  const keyboardRevealRef = useRef(keyboardReveal);
+  const opacityRef = useRef(0);
+  const [cursorVisible, setCursorVisible] = useState(false);
+
+  const drawFrame = useCallback((now: number) => {
+    frameRef.current = null;
+    const portrait = portraitRef.current;
+    const overlay = overlayRef.current;
+    const maskPath = maskPathRef.current;
+    const feather = featherRef.current;
+    if (!portrait || !overlay || !maskPath || !feather) return;
+
+    const bounds = portrait.getBoundingClientRect();
+    const scale = bounds.width / HERO_IMAGE_WIDTH;
+    if (!scale) return;
+
+    const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const elapsed = Math.min((now - (lastTimeRef.current ?? now - 16)) / 1000, 0.05);
+    lastTimeRef.current = now;
+    const follow = reducedMotion ? 1 : 1 - Math.exp(-elapsed * 14);
+    currentRef.current.x += (targetRef.current.x - currentRef.current.x) * follow;
+    currentRef.current.y += (targetRef.current.y - currentRef.current.y) * follow;
+
+    const wantsReveal = pointerActiveRef.current || keyboardRevealRef.current;
+    const targetOpacity = wantsReveal ? 1 : 0;
+    const fade = reducedMotion ? 1 : 1 - Math.exp(-elapsed * 9);
+    opacityRef.current += (targetOpacity - opacityRef.current) * fade;
+
+    const diameter = Math.min(400, Math.max(250, bounds.width * 0.3));
+    const radiusX = (diameter * 0.5) / scale;
+    const radiusY = (diameter * 0.39) / scale;
+    maskPath.setAttribute(
+      "d",
+      createRevealPath(
+        currentRef.current.x,
+        currentRef.current.y,
+        radiusX,
+        radiusY,
+        reducedMotion ? 0 : now / 1000
+      )
+    );
+    feather.setAttribute("stdDeviation", String(12 / scale));
+    overlay.style.opacity = String(opacityRef.current);
+    if (cursorRef.current) {
+      cursorRef.current.style.transform =
+        `translate3d(${currentRef.current.x * scale}px, ${currentRef.current.y * scale}px, 0) translate(-50%, -50%)`;
+    }
+
+    if (!reducedMotion && (wantsReveal || opacityRef.current > 0.005)) {
+      frameRef.current = window.requestAnimationFrame(drawFrame);
+    }
+  }, []);
+
+  useEffect(() => {
+    keyboardRevealRef.current = keyboardReveal;
+    if (keyboardReveal) {
+      targetRef.current = { x: HERO_CENTER_X, y: 245 };
+      setCursorVisible(false);
+    }
+    if (frameRef.current === null) frameRef.current = window.requestAnimationFrame(drawFrame);
+  }, [keyboardReveal, drawFrame]);
+
+  useEffect(() => () => {
+    if (frameRef.current !== null) window.cancelAnimationFrame(frameRef.current);
+    frameRef.current = null;
+    lastTimeRef.current = null;
+  }, []);
+
+  const updateTarget = (clientX: number, clientY: number) => {
+    const bounds = portraitRef.current?.getBoundingClientRect();
+    if (!bounds || !bounds.width || !bounds.height) return;
+    targetRef.current = {
+      x: Math.max(0, Math.min(HERO_IMAGE_WIDTH, ((clientX - bounds.left) / bounds.width) * HERO_IMAGE_WIDTH)),
+      y: Math.max(0, Math.min(HERO_IMAGE_HEIGHT, ((clientY - bounds.top) / bounds.height) * HERO_IMAGE_HEIGHT)),
+    };
+    pointerActiveRef.current = true;
+    if (!cursorVisible) setCursorVisible(true);
+    if (frameRef.current === null) frameRef.current = window.requestAnimationFrame(drawFrame);
+  };
+
+  const stopPointerReveal = () => {
+    pointerActiveRef.current = false;
+    if (keyboardRevealRef.current) targetRef.current = { x: HERO_CENTER_X, y: 245 };
+    setCursorVisible(false);
+    if (frameRef.current === null) frameRef.current = window.requestAnimationFrame(drawFrame);
+  };
+
+  return (
+    <div className="hero-visual">
+      <div className="hero-image-frame">
+        <OrbitLayer side="back" motionEnabled={motionEnabled} />
+        <div
+          className="hero-portrait"
+          ref={portraitRef}
+          onPointerDown={(event) => {
+            pointerTypeRef.current = event.pointerType === "touch" ? "touch" : event.pointerType === "pen" ? "pen" : "mouse";
+            if (pointerTypeRef.current === "touch") updateTarget(event.clientX, event.clientY);
+          }}
+          onPointerMove={(event) => {
+            pointerTypeRef.current = event.pointerType === "touch" ? "touch" : event.pointerType === "pen" ? "pen" : "mouse";
+            updateTarget(event.clientX, event.clientY);
+          }}
+          onPointerLeave={() => {
+            if (pointerTypeRef.current !== "touch") stopPointerReveal();
+          }}
+          onPointerUp={() => {
+            if (pointerTypeRef.current === "touch") stopPointerReveal();
+          }}
+          onPointerCancel={stopPointerReveal}
+        >
+          <img className="hero-image-base" src="/hero-clean.webp" alt="Portrait of Spandana S R" draggable="false" />
+          <svg
+            className="hero-image-overlay"
+            ref={overlayRef}
+            viewBox={`0 0 ${HERO_IMAGE_WIDTH} ${HERO_IMAGE_HEIGHT}`}
+            preserveAspectRatio="none"
+            aria-hidden="true"
+          >
+            <defs>
+              <filter id="hero-mask-feather" x="-30%" y="-30%" width="160%" height="160%">
+                <feGaussianBlur ref={featherRef} stdDeviation="12" />
+              </filter>
+              <mask id="hero-ai-mask" maskUnits="userSpaceOnUse" x="0" y="0" width={HERO_IMAGE_WIDTH} height={HERO_IMAGE_HEIGHT}>
+                <rect width={HERO_IMAGE_WIDTH} height={HERO_IMAGE_HEIGHT} fill="black" />
+                <path ref={maskPathRef} fill="white" filter="url(#hero-mask-feather)" />
+              </mask>
+            </defs>
+            <image
+              href="/hero-ai.webp"
+              width={HERO_IMAGE_WIDTH}
+              height={HERO_IMAGE_HEIGHT}
+              preserveAspectRatio="none"
+              mask="url(#hero-ai-mask)"
+            />
+          </svg>
+          <span className={`hero-reveal-cursor${cursorVisible ? " is-visible" : ""}`} ref={cursorRef} aria-hidden="true">
+            Reveal
+          </span>
+        </div>
+        <OrbitLayer side="front" motionEnabled={motionEnabled} />
+      </div>
+    </div>
+  );
+};
+
+const MagneticLink = ({
+  href,
+  className,
+  children,
+}: {
+  href: string;
+  className: string;
+  children: ReactNode;
+}) => (
+  <a
+    className={className}
+    href={href}
+    onPointerMove={(event) => {
+      if (event.pointerType !== "mouse" || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+      const bounds = event.currentTarget.getBoundingClientRect();
+      const x = ((event.clientX - bounds.left - bounds.width / 2) / bounds.width) * 7;
+      const y = ((event.clientY - bounds.top - bounds.height / 2) / bounds.height) * 5;
+      event.currentTarget.style.setProperty("--magnet-x", `${x}px`);
+      event.currentTarget.style.setProperty("--magnet-y", `${y}px`);
+    }}
+    onPointerLeave={(event) => {
+      event.currentTarget.style.setProperty("--magnet-x", "0px");
+      event.currentTarget.style.setProperty("--magnet-y", "0px");
+    }}
+  >
+    {children}
+  </a>
+);
+
 const useViewportReveal = () => {
   const effectRef = useRef<HTMLDivElement>(null);
   const [isActive, setIsActive] = useState(false);
@@ -112,8 +388,8 @@ const CybersecurityShield = () => {
       <svg viewBox="0 0 300 190" role="presentation">
         <defs>
           <linearGradient id="shield-fill" x1="0" x2="1" y1="0" y2="1">
-            <stop offset="0" stopColor="#d7c5ff" stopOpacity=".25" />
-            <stop offset="1" stopColor="#805bb9" stopOpacity=".08" />
+            <stop offset="0" stopColor="#FF3F6C" stopOpacity=".18" />
+            <stop offset="1" stopColor="#FF3F6C" stopOpacity=".04" />
           </linearGradient>
         </defs>
         <path
@@ -125,7 +401,7 @@ const CybersecurityShield = () => {
           className="cyber-shield-outline"
           d="M150 24 220 49v47c0 44-27 70-70 89-43-19-70-45-70-89V49l70-25Z"
           fill="none"
-          stroke="#c3a6ff"
+          stroke="#FF3F6C"
           strokeWidth="2"
         />
         <circle className="cyber-particle cyber-particle-left particle-one" cx="15" cy="60" r="3" />
@@ -151,9 +427,9 @@ const RagKnowledgeNetwork = () => {
       <svg viewBox="0 0 300 190" role="presentation">
         <defs>
           <radialGradient id="rag-node-glow">
-            <stop offset="0" stopColor="#f0e9ff" />
-            <stop offset=".35" stopColor="#c3a6ff" stopOpacity=".9" />
-            <stop offset="1" stopColor="#9b74d4" stopOpacity="0" />
+            <stop offset="0" stopColor="#FF3F6C" />
+            <stop offset=".35" stopColor="#FF3F6C" stopOpacity=".75" />
+            <stop offset="1" stopColor="#FF3F6C" stopOpacity="0" />
           </radialGradient>
         </defs>
         <path className="rag-connection rag-connection-one" d="M75 48C102 48 120 68 140 86" />
@@ -212,22 +488,53 @@ const ContactMessageEffect = () => {
   );
 };
 
+const readStoredTheme = (): Theme | null => {
+  try {
+    const stored = window.localStorage.getItem(THEME_STORAGE_KEY);
+    return stored === "light" || stored === "dark" ? stored : null;
+  } catch (error) {
+    console.warn("Unable to read the saved theme preference.", error);
+    return null;
+  }
+};
+
+const applyDocumentTheme = (theme: Theme) => {
+  document.documentElement.dataset.theme = theme;
+  document.documentElement.style.colorScheme = theme;
+  document.querySelector<HTMLMetaElement>('meta[name="theme-color"]')?.setAttribute(
+    "content",
+    theme === "dark" ? "#0E0D10" : "#F9F8F5"
+  );
+};
+
 const App = () => {
-  const [roleIndex, setRoleIndex] = useState(0);
   const [activeSection, setActiveSection] = useState("");
+  const [keyboardReveal, setKeyboardReveal] = useState(false);
+  const [theme, setTheme] = useState<Theme>(() => document.documentElement.dataset.theme === "dark" ? "dark" : "light");
+  const [reducedMotion, setReducedMotion] = useState(() => window.matchMedia("(prefers-reduced-motion: reduce)").matches);
 
   useEffect(() => {
-    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    applyDocumentTheme(theme);
+  }, [theme]);
 
-    const timer = window.setInterval(() => {
-      setRoleIndex((current) => (current + 1) % roles.length);
-    }, 3200);
-
-    return () => window.clearInterval(timer);
+  useEffect(() => {
+    const colorScheme = window.matchMedia("(prefers-color-scheme: dark)");
+    const syncSystemTheme = (event: MediaQueryListEvent) => {
+      if (readStoredTheme() === null) setTheme(event.matches ? "dark" : "light");
+    };
+    colorScheme.addEventListener("change", syncSystemTheme);
+    return () => colorScheme.removeEventListener("change", syncSystemTheme);
   }, []);
 
   useEffect(() => {
-    const sections = ["about", "experience", "projects", "contact"]
+    const motionPreference = window.matchMedia("(prefers-reduced-motion: reduce)");
+    const syncMotionPreference = (event: MediaQueryListEvent) => setReducedMotion(event.matches);
+    motionPreference.addEventListener("change", syncMotionPreference);
+    return () => motionPreference.removeEventListener("change", syncMotionPreference);
+  }, []);
+
+  useEffect(() => {
+    const sections = ["about", "experience", "projects", "skills", "contact"]
       .map((id) => document.getElementById(id))
       .filter((section): section is HTMLElement => section !== null);
     if (!("IntersectionObserver" in window)) return;
@@ -238,7 +545,7 @@ const App = () => {
           .filter((entry) => entry.isIntersecting)
           .sort((a, b) => a.boundingClientRect.top - b.boundingClientRect.top)[0];
         if (active) {
-          setActiveSection(active.target.id === "experience" ? "projects" : active.target.id);
+          setActiveSection(["experience", "skills"].includes(active.target.id) ? "projects" : active.target.id);
         }
       },
       { rootMargin: "-34% 0px -56% 0px", threshold: 0 }
@@ -251,7 +558,31 @@ const App = () => {
   const github = portfolio.contact.github;
   const linkedin = portfolio.contact.linkedin;
   const email = `mailto:${portfolio.contact.email}`;
-  const currentRole = roles[roleIndex];
+  const toggleTheme = () => {
+    const nextTheme = theme === "light" ? "dark" : "light";
+    setTheme(nextTheme);
+    try {
+      window.localStorage.setItem(THEME_STORAGE_KEY, nextTheme);
+    } catch (error) {
+      console.warn("Unable to save the theme preference.", error);
+    }
+  };
+  const handleHeroPointerMove = (event: ReactPointerEvent<HTMLElement>) => {
+    if (reducedMotion || event.pointerType !== "mouse") return;
+    const bounds = event.currentTarget.getBoundingClientRect();
+    const relativeX = (event.clientX - bounds.left) / bounds.width - 0.5;
+    const relativeY = (event.clientY - bounds.top) / bounds.height - 0.5;
+    event.currentTarget.style.setProperty("--orbit-parallax-x", `${relativeX * 9}px`);
+    event.currentTarget.style.setProperty("--orbit-parallax-y", `${relativeY * 7}px`);
+    event.currentTarget.style.setProperty("--photo-parallax-x", `${relativeX * 3}px`);
+    event.currentTarget.style.setProperty("--photo-parallax-y", `${relativeY * 2}px`);
+  };
+  const resetHeroParallax = (event: ReactPointerEvent<HTMLElement>) => {
+    event.currentTarget.style.setProperty("--orbit-parallax-x", "0px");
+    event.currentTarget.style.setProperty("--orbit-parallax-y", "0px");
+    event.currentTarget.style.setProperty("--photo-parallax-x", "0px");
+    event.currentTarget.style.setProperty("--photo-parallax-y", "0px");
+  };
 
   return (
     <>
@@ -276,54 +607,86 @@ const App = () => {
             </a>
           ))}
         </nav>
+        <div className="header-controls">
+          <button
+            className={`reveal-mode-toggle${keyboardReveal ? " is-active" : ""}`}
+            type="button"
+            aria-label="Reveal AI mode"
+            aria-pressed={keyboardReveal}
+            onClick={() => setKeyboardReveal((enabled) => !enabled)}
+          >
+            <span className="reveal-toggle-indicator" aria-hidden="true" />
+            <span>Reveal AI</span>
+          </button>
+          <button
+            className="theme-toggle"
+            type="button"
+            aria-label={theme === "light" ? "Switch to dark theme" : "Switch to light theme"}
+            aria-pressed={theme === "dark"}
+            onClick={toggleTheme}
+          >
+            {theme === "light" ? (
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M20.2 15.2A8.6 8.6 0 0 1 8.8 3.8 8.8 8.8 0 1 0 20.2 15.2Z" />
+              </svg>
+            ) : (
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <circle cx="12" cy="12" r="4" />
+                <path d="M12 2v2m0 16v2M4.93 4.93l1.42 1.42m11.3 11.3 1.42 1.42M2 12h2m16 0h2M4.93 19.07l1.42-1.42m11.3-11.3 1.42-1.42" />
+              </svg>
+            )}
+          </button>
+        </div>
       </header>
 
-      <nav className="hero-social-rail" aria-label="Social links">
-        <SocialLink label="GitHub" href={github} kind="github" />
-        <SocialLink label="LinkedIn" href={linkedin} kind="linkedin" />
-        <SocialLink label="Email" href={email} kind="email" />
-      </nav>
-
       <main id="main">
-        <section className="hero" id="top" aria-labelledby="hero-title">
-          <div className="hero-stage" aria-hidden="true">
-            <div className="hero-halo" />
-            <div className="hero-orbit hero-orbit-one" />
-            <div className="hero-orbit hero-orbit-two" />
-            <div className="hero-glint" />
+        <section
+          className={`hero${reducedMotion ? " motion-reduced" : ""}`}
+          id="top"
+          aria-labelledby="hero-title"
+          onPointerMove={handleHeroPointerMove}
+          onPointerLeave={resetHeroParallax}
+        >
+          <div className="hero-background-words" aria-hidden="true">
+            <span className="hero-word-build">BUILD</span>
+            <span className="hero-word-secure">SECURE</span>
+            <span className="hero-word-create">CREATE</span>
           </div>
 
-          <div className="hero-intro">
-            <p className="hero-greeting">Hello! I’m</p>
-            <h1 id="hero-title">
-              SPANDANA
-              <br />
-              <span>S R</span>
-            </h1>
+          <div className="hero-content">
+            <div className="hero-left">
+              <div className="hero-intro">
+                <p className="hero-greeting">Hello! I&apos;m</p>
+                <h1 id="hero-title">
+                  SPANDANA
+                  <br />
+                  <span>SR</span>
+                </h1>
+              </div>
+              <MagneticLink className="button hero-work" href="#projects">
+                View my work <span aria-hidden="true">↘</span>
+              </MagneticLink>
+            </div>
+            <HeroReveal keyboardReveal={keyboardReveal} motionEnabled={!reducedMotion} />
+            <div className="hero-role">
+              <p>An</p>
+              <h2>AI ENGINEER</h2>
+              <span>AI/ML &amp; GenAI Developer | Cybersecurity</span>
+            </div>
+            <MagneticLink className="button hero-work hero-work-mobile" href="#projects">
+              View my work <span aria-hidden="true">↘</span>
+            </MagneticLink>
+            <div className="hero-bottom-links">
+              <nav className="hero-social-links" aria-label="Social links">
+                <SocialLink label="GitHub" href={github} kind="github" />
+                <SocialLink label="LinkedIn" href={linkedin} kind="linkedin" />
+                <SocialLink label="Email" href={email} kind="email" />
+              </nav>
+              <a className="hero-resume" href={portfolio.resume} download>
+                Resume <span aria-hidden="true">↗</span>
+              </a>
+            </div>
           </div>
-
-          <div className="hero-role">
-            <p key={currentRole.article} className="hero-article">
-              {currentRole.article}
-            </p>
-            <h2
-              key={currentRole.title}
-              className={`hero-role-title${roleIndex === 1 ? " hero-role-title-long" : ""}`}
-              aria-live="off"
-            >
-              {currentRole.title}
-            </h2>
-          </div>
-
-          <nav className="hero-social-mobile" aria-label="Social links">
-            <SocialLink label="GitHub" href={github} kind="github" />
-            <SocialLink label="LinkedIn" href={linkedin} kind="linkedin" />
-            <SocialLink label="Email" href={email} kind="email" />
-          </nav>
-
-          <a className="hero-resume" href={portfolio.resume} download>
-            Resume <span aria-hidden="true">↗</span>
-          </a>
         </section>
 
         <section className="section page-width about-section" id="about" aria-labelledby="about-title">

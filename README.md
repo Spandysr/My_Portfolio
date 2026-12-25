@@ -31,10 +31,11 @@ The site is a static Vite build. Vercel serves `public/robots.txt`, `public/site
 - Update profile, projects, experience, education, skills, certifications, and contact information in `src/data/portfolio.ts`.
 - The website resume is `public/Spandana_S_R_Resume_Website.pdf`.
 - Project cards only render code links for repositories that were checked. No live demo URLs are currently listed.
-- The hero currently uses a CSS purple halo instead of a 3D avatar. The supplied GLB is not used because its outfit and facial controls do not meet the portfolio brief.
+- The hero uses `/hero-clean.webp` as its base and reveals `/hero-ai.webp` only through a soft, cursor-driven mask. The images use the same 1344 × 756 layout; the source PNGs are kept in `public/hero-clear.png` and `public/hear-ai.png`.
+- The reveal follows mouse, pen, and touch input, and the “Reveal AI mode” control provides a keyboard-accessible persistent reveal. Touch gestures preserve vertical page scrolling, and reduced-motion preferences disable continuous blob morphing.
 - The cybersecurity project card has a one-shot shield-and-particle reveal when it enters the viewport; it honors reduced-motion preferences.
 - The RAG project card has a one-shot document-node connection reveal with the same viewport and reduced-motion behavior.
-- The Contact section has a one-shot paper-plane delivery reveal. Until an avatar is supplied, the plane lands at a glowing contact node rather than a character.
-- `src/components/AvatarScene.tsx` and `public/animations/avatar-actions.json` are retained for reference, but are not mounted by the hero. A replacement model needs suitable modest clothing, clean face textures, a compatible humanoid rig, and facial controls before 3D animation is reintroduced.
+- The Contact section has a one-shot paper-plane delivery reveal that lands at a glowing contact node.
+- The previous 3D avatar implementation and its unused model, animation, and fallback assets have been removed.
 
 The original MIT license and its copyright notice are preserved in [`LICENSE`](LICENSE).
