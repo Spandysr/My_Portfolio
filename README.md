@@ -20,8 +20,8 @@ npm run lint
 
 1. Import `Spandysr/My_Portfolio` in Vercel and select the `main` branch.
 2. Use the detected Vite settings, or set the build command to `npm run build` and output directory to `dist`.
-3. Add `spandanasr.me` in **Project → Settings → Domains**, then configure the DNS records Vercel displays at your DNS provider.
-4. Set `https://spandanasr.me` as the primary domain and enable HTTPS. The canonical link, sitemap, and robots file already use this domain.
+3. Add `spandana.me` in **Project → Settings → Domains**, then configure the DNS records Vercel displays at your DNS provider.
+4. Set `https://spandana.me` as the primary domain and enable HTTPS. The canonical link, sitemap, and robots file already use this domain.
 5. Redeploy after DNS verification. No API keys or runtime environment variables are required.
 
 The site is a static Vite build. Vercel serves `public/robots.txt`, `public/sitemap.xml`, and the downloadable resume from the generated `dist/` directory.

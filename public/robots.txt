@@ -1,4 +1,4 @@
 User-agent: *
 Allow: /
 
-Sitemap: https://spandanasr.me/sitemap.xml
+Sitemap: https://spandana.me/sitemap.xml
